@@ -157,7 +157,7 @@
     [hidden] { display: none !important; }
 
     /* ── Colonnes : état et paramètres à gauche, overlay dans la zone principale ── */
-    main { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px 1fr; gap: 10px; }
+    main { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 10px; }
     .side { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
     .side .stat-label { min-width: 120px; }
     .side .stat-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -174,12 +174,24 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      height: 38px;
-      padding: 0 8px;
+      min-height: 38px;
+      padding: 5px 8px;
       border-bottom: 1px solid #262626;
     }
     .item.off .item-name { color: #737373; }
-    .item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #e5e5e5; }
+    .item-name {
+      flex: 1;
+      min-width: 0;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 4;
+      overflow: hidden;
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+      line-height: 1.4;
+      color: #e5e5e5;
+    }
     .item-kind { width: 62px; flex-shrink: 0; font-size: 11px; color: #a3a3a3; }
     .item select { flex: 0 0 150px; padding: 3px 6px; font-size: 11px; }
     .eye { width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center; background: none; border: 1px solid transparent; color: #f59e0b; cursor: pointer; }
@@ -625,13 +637,16 @@
     el('btnOverlayEdit').disabled = !overlayEnabled;
   }
 
-  /** Un texte mis en forme, réduit à ses mots sur une seule ligne. */
+  /** Un texte mis en forme, réduit à ses mots, sans ligne vide. */
   function plainText(markdown) {
-    return markdown
+    const text = markdown
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/^\s*(#{1,6}|[-*+>]|\d+\.)\s+/gm, '')
       .replace(/[*`]|~~/g, '')
-      .split('\n').map(line => line.trim()).filter(Boolean).join(' · ');
+      .replace(/</g, '&lt;');
+    // `&nbsp;` et ses semblables : lus par un document inerte, qui n'exécute ni ne charge rien.
+    return new DOMParser().parseFromString(text, 'text/html').body.textContent
+      .split('\n').map(line => line.trim()).filter(Boolean).join('\n');
   }
 
   function itemRow(view, key, kind, name, room) {
