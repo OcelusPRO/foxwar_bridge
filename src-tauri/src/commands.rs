@@ -167,3 +167,121 @@ pub async fn install_update<R: tauri::Runtime>(url: String, app: AppHandle<R>) -
     });
     Ok(())
 }
+
+// ─── Overlay en jeu ───────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+pub struct OverlayStatus {
+    pub signed_in: bool,
+    pub login_pending: bool,
+    pub enabled: bool,
+    pub game_running: bool,
+    pub regiment: Option<String>,
+    pub view: crate::overlay::OverlayView,
+}
+
+#[command]
+pub async fn overlay_status(state: State<'_, AppState>) -> Result<OverlayStatus, String> {
+    let settings = state.settings.read().unwrap();
+    Ok(OverlayStatus {
+        signed_in: crate::account::load().is_some(),
+        login_pending: state.overlay.login_pending(),
+        enabled: settings.overlay_enabled,
+        game_running: state.overlay.game_running(),
+        regiment: settings.overlay_regiment.clone(),
+        view: settings.overlay_view.clone(),
+    })
+}
+
+/// Le compte connecté et ses régiments, demandés au site. Choisit un régiment si aucun ne l'est.
+#[command]
+pub async fn overlay_account(app: AppHandle, state: State<'_, AppState>) -> Result<Option<crate::account::Account>, String> {
+    let account = crate::account::fetch().await?;
+    if let Some(account) = &account {
+        let unset = state.settings.read().unwrap().overlay_regiment.is_none();
+        let choice = account.regiments.first();
+        if let (true, Some(regiment)) = (unset, choice) {
+            save_overlay(&app, &state, |s| s.overlay_regiment = Some(regiment.public_id.clone()))?;
+        }
+    }
+    Ok(account)
+}
+
+/// Ouvre la page de connexion du site et attend que la personne y ait répondu.
+#[command]
+pub async fn overlay_login(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri::Manager;
+    let cancelled = state.overlay.begin_login();
+    crate::account::login(cancelled).await?;
+    crate::overlay::apply(&app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    Ok(())
+}
+
+#[command]
+pub async fn overlay_cancel_login(state: State<'_, AppState>) -> Result<(), String> {
+    state.overlay.cancel_login();
+    Ok(())
+}
+
+#[command]
+pub async fn overlay_logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    crate::account::logout().await;
+    save_overlay(&app, &state, |s| s.overlay_regiment = None)
+}
+
+#[command]
+pub async fn set_overlay_enabled(enabled: bool, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    save_overlay(&app, &state, |s| s.overlay_enabled = enabled)
+}
+
+#[command]
+pub async fn set_overlay_regiment(regiment: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    save_overlay(&app, &state, |s| s.overlay_regiment = Some(regiment))
+}
+
+/// Ce que le régiment choisi partage avec ce joueur, demandé au site.
+#[command]
+pub async fn overlay_choices(state: State<'_, AppState>) -> Result<Option<crate::account::Choices>, String> {
+    let regiment = state.settings.read().unwrap().overlay_regiment.clone();
+    match regiment {
+        Some(regiment) => crate::account::choices(&regiment).await,
+        None => Ok(None),
+    }
+}
+
+/// Affiche ou masque un élément, ou choisit le groupe montré : l'overlay suit aussitôt, sans se recharger.
+#[command]
+pub async fn set_overlay_choice(key: String, choice: crate::overlay::Choice, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let saved = {
+        let mut settings = state.settings.write().unwrap();
+        settings.overlay_view.entry(key).or_default().choice = choice;
+        settings.save().map_err(|e| e.to_string())
+    };
+    crate::overlay::apply_view(&app);
+    saved
+}
+
+#[command]
+pub async fn start_overlay_editing(app: AppHandle) {
+    crate::overlay::start_editing(&app);
+}
+
+#[command]
+pub async fn stop_overlay_editing(app: AppHandle) {
+    crate::overlay::stop_editing(&app);
+}
+
+/// Enregistre un réglage de l'overlay et l'applique aussitôt à sa fenêtre.
+fn save_overlay(app: &AppHandle, state: &AppState, edit: impl FnOnce(&mut crate::settings::Settings)) -> Result<(), String> {
+    let saved = {
+        let mut settings = state.settings.write().unwrap();
+        edit(&mut settings);
+        settings.save().map_err(|e| e.to_string())
+    };
+    crate::overlay::apply(app);
+    saved
+}

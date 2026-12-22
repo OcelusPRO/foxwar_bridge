@@ -1,4 +1,7 @@
+pub mod account;
 pub mod commands;
+pub mod game;
+pub mod overlay;
 pub mod protocol;
 pub mod settings;
 pub mod sse_server;
@@ -36,6 +39,7 @@ pub struct AppState {
     pub sse_server: Arc<Mutex<Option<SseServerHandle>>>,
     pub client_count: Arc<AtomicUsize>,
     pub last_event: Arc<Mutex<Option<DateTime<Utc>>>>,
+    pub overlay: overlay::OverlayState,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -58,6 +62,7 @@ pub fn run() {
         sse_server: Arc::new(Mutex::new(None)),
         client_count,
         last_event: Arc::new(Mutex::new(None)),
+        overlay: overlay::OverlayState::default(),
     };
 
     tauri::Builder::default()
@@ -128,6 +133,8 @@ pub fn run() {
                 watcher::start(app.handle(), &dir);
             }
 
+            overlay::start_watch(app.handle());
+
             // URLs foxwar:// passées à ce lancement (1re instance)
             for arg in std::env::args().skip(1) {
                 if arg.starts_with("foxwar://") {
@@ -139,6 +146,9 @@ pub fn run() {
         })
         // ── Fermeture fenêtre → tray ──────────────────────────────────────────
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 window.hide().unwrap_or_default();
                 api.prevent_close();
@@ -159,6 +169,17 @@ pub fn run() {
             commands::get_version,
             commands::check_update,
             commands::install_update,
+            commands::overlay_status,
+            commands::overlay_account,
+            commands::overlay_login,
+            commands::overlay_cancel_login,
+            commands::overlay_logout,
+            commands::set_overlay_enabled,
+            commands::set_overlay_regiment,
+            commands::overlay_choices,
+            commands::set_overlay_choice,
+            commands::start_overlay_editing,
+            commands::stop_overlay_editing,
         ])
         .run(tauri::generate_context!())
         .expect("Foxwar Bridge crashed");

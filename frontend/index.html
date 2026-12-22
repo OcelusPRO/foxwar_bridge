@@ -18,7 +18,10 @@
       line-height: 1.5;
       background: #0a0a0a;
       color: #f5f5f5;
-      min-height: 100vh;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
       padding: 12px;
       user-select: none;
     }
@@ -135,6 +138,55 @@
     }
     input[type="text"]:focus { border-color: #f59e0b; }
 
+    select {
+      flex: 1;
+      min-width: 0;
+      background: #0a0a0a;
+      border: 1px solid #404040;
+      color: #e5e5e5;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-family: inherit;
+      outline: none;
+    }
+    select:focus { border-color: #f59e0b; }
+    .hint { font-size: 11px; color: #737373; margin-bottom: 10px; }
+    .hint.err { color: #ef4444; }
+    .hint:last-child { margin-bottom: 0; }
+    .overlay-user { flex: 1; font-size: 12px; font-weight: 600; color: #e5e5e5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    [hidden] { display: none !important; }
+
+    /* ── Colonnes : état et paramètres à gauche, overlay dans la zone principale ── */
+    main { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px 1fr; gap: 10px; }
+    .side { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+    .side .stat-label { min-width: 120px; }
+    .side .stat-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .side .form-row { flex-wrap: wrap; }
+    .side .form-label { width: 100%; }
+
+    /* ── Éléments de l'overlay ── */
+    #overlayCard, #overlaySignedIn { display: flex; flex-direction: column; }
+    #overlayCard { min-height: 0; margin-bottom: 0; }
+    #overlaySignedIn { flex: 1; min-height: 0; }
+    /* Tient sans défiler ; la barre n'apparaît qu'avec un nombre inhabituel d'éléments. */
+    .items { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid #262626; }
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 38px;
+      padding: 0 8px;
+      border-bottom: 1px solid #262626;
+    }
+    .item.off .item-name { color: #737373; }
+    .item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #e5e5e5; }
+    .item-kind { width: 62px; flex-shrink: 0; font-size: 11px; color: #a3a3a3; }
+    .item select { flex: 0 0 150px; padding: 3px 6px; font-size: 11px; }
+    .eye { width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center; background: none; border: 1px solid transparent; color: #f59e0b; cursor: pointer; }
+    .eye:hover { border-color: #404040; }
+    .item.off .eye { color: #737373; }
+    .eye svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+
     /* ── Toggle ── */
     .toggle-row {
       display: flex;
@@ -196,6 +248,7 @@
       border: 1px solid #404040;
       color: #d4d4d4;
     }
+    .btn:disabled { opacity: 0.5; cursor: default; }
     .btn-neutral:hover { background: #333333; }
     .btn-amber {
       background: #d97706;
@@ -326,6 +379,21 @@
   <span class="version-badge" id="versionLabel">v0.1.0</span>
 </header>
 
+<main>
+<div class="side">
+<!-- MISE À JOUR (masquée tant qu'aucune version n'est disponible) -->
+<div class="card card-update" id="updateCard" style="display:none">
+  <div class="card-title">Mise à jour disponible</div>
+  <div class="update-text">Nouvelle version <b id="updateVersion">—</b> disponible.</div>
+  <div class="update-notes" id="updateNotes"></div>
+  <div class="update-error" id="updateError" style="display:none"></div>
+  <div class="update-progress" id="updateProgress" style="display:none">
+    <div class="update-progress-bar" id="updateProgressBar"></div>
+  </div>
+  <div class="update-phase" id="updatePhase" style="display:none"></div>
+  <button class="btn btn-amber btn-full" id="btnInstallUpdate">Télécharger et installer</button>
+</div>
+
 <!-- ÉTAT -->
 <div class="card">
   <div class="card-title">État</div>
@@ -386,19 +454,36 @@
     <button class="btn btn-neutral" id="btnBrowse">Parcourir</button>
   </div>
 </div>
-
-<!-- MISE À JOUR (masquée tant qu'aucune version n'est disponible) -->
-<div class="card card-update" id="updateCard" style="display:none">
-  <div class="card-title">Mise à jour disponible</div>
-  <div class="update-text">Nouvelle version <b id="updateVersion">—</b> disponible.</div>
-  <div class="update-notes" id="updateNotes"></div>
-  <div class="update-error" id="updateError" style="display:none"></div>
-  <div class="update-progress" id="updateProgress" style="display:none">
-    <div class="update-progress-bar" id="updateProgressBar"></div>
-  </div>
-  <div class="update-phase" id="updatePhase" style="display:none"></div>
-  <button class="btn btn-amber btn-full" id="btnInstallUpdate">Télécharger et installer</button>
 </div>
+
+<!-- OVERLAY EN JEU -->
+<div class="card" id="overlayCard">
+  <div class="card-title">Overlay en jeu</div>
+  <div id="overlaySignedOut" hidden>
+    <p class="hint">Affiche par-dessus Foxhole les informations choisies par votre régiment. Le jeu doit être en mode fenêtré.</p>
+    <button class="btn btn-amber btn-full" id="btnOverlayLogin">Se connecter à Foxwar</button>
+  </div>
+
+  <div id="overlayPending" hidden>
+    <p class="hint">Terminez la connexion dans votre navigateur.</p>
+    <button class="btn btn-neutral btn-full" id="btnOverlayCancel">Annuler</button>
+  </div>
+
+  <div id="overlaySignedIn" hidden>
+    <div class="form-row">
+      <span class="overlay-user" id="overlayUser"></span>
+      <button class="btn btn-neutral" id="btnOverlayLogout">Se déconnecter</button>
+    </div>
+    <div class="form-row">
+      <select id="selOverlayRegiment" aria-label="Régiment affiché"></select>
+      <button class="btn btn-neutral" id="btnOverlayEnabled"></button>
+    </div>
+    <div class="items" id="overlayItems" hidden></div>
+    <button class="btn btn-amber btn-full" id="btnOverlayEdit" hidden>Placer et redimensionner à l'écran</button>
+  </div>
+  <p class="hint" id="overlayHint" hidden></p>
+</div>
+</main>
 
 <div id="flash"></div>
 
@@ -483,6 +568,176 @@
       flash('Fichier SAV relu', 'ok');
     } catch (e) { flash('Erreur : ' + e, 'err'); }
   });
+
+  const el = id => document.getElementById(id);
+
+  // ── Overlay en jeu ────────────────────────────────────────────────────────
+  let overlayAccount = null;
+  /** Ce que le régiment partage avec ce joueur. */
+  let overlayChoices = null;
+  let overlayEnabled = false;
+
+  function overlayHint(message, isError = false) {
+    el('overlayHint').hidden = !message;
+    el('overlayHint').textContent = message;
+    el('overlayHint').className = isError ? 'hint err' : 'hint';
+  }
+
+  /** Redessine la carte d'après l'état local du bridge et le dernier compte reçu du site. */
+  async function renderOverlay() {
+    const st = await invoke('overlay_status');
+    el('overlayPending').hidden = !st.login_pending;
+    el('overlaySignedOut').hidden = st.login_pending || st.signed_in;
+    el('overlaySignedIn').hidden = st.login_pending || !st.signed_in;
+    overlayEnabled = st.enabled;
+    el('btnOverlayEnabled').textContent = st.enabled ? "Masquer l'overlay" : "Afficher l'overlay";
+    if (!st.signed_in || st.login_pending || !overlayAccount) return;
+
+    const { username, regiments } = overlayAccount;
+    el('overlayUser').textContent = username;
+    el('selOverlayRegiment').hidden = el('btnOverlayEnabled').hidden = regiments.length === 0;
+    const current = regiments.find(r => r.public_id === st.regiment);
+    const options = regiments.map(r => new Option(r.tag ? `[${r.tag}] ${r.name}` : r.name, r.public_id));
+    if (!current) options.unshift(new Option('Choisir un régiment', ''));
+    el('selOverlayRegiment').replaceChildren(...options);
+    el('selOverlayRegiment').value = current ? current.public_id : '';
+
+    if (regiments.length === 0) overlayHint('Vous n’êtes membre d’aucun régiment sur Foxwar.');
+    else if (current && overlayChoices && !overlayChoices.rooms.length && !overlayChoices.texts.length) {
+      overlayHint('Ce régiment ne partage rien avec vous pour l’instant.');
+    } else if (st.enabled && !st.game_running) overlayHint("L'overlay s'affichera au lancement de Foxhole.");
+    else overlayHint('');
+    renderItems(st.view);
+  }
+
+  const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM3 3l18 18"/></svg>';
+
+  /** La liste de ce que le régiment partage : chaque élément s'affiche ou se masque. */
+  function renderItems(view) {
+    const { rooms, texts } = overlayChoices ?? { rooms: [], texts: [] };
+    const items = [
+      ...rooms.map(room => itemRow(view, `room:${room.id}`, 'Artillerie', room.name, room)),
+      ...texts.map(({ id, text }) => itemRow(view, `text:${id}`, 'Texte', plainText(text))),
+    ];
+    el('overlayItems').replaceChildren(...items);
+    el('overlayItems').hidden = el('btnOverlayEdit').hidden = items.length === 0;
+    el('btnOverlayEdit').disabled = !overlayEnabled;
+  }
+
+  /** Un texte mis en forme, réduit à ses mots sur une seule ligne. */
+  function plainText(markdown) {
+    return markdown
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/^\s*(#{1,6}|[-*+>]|\d+\.)\s+/gm, '')
+      .replace(/[*`]|~~/g, '')
+      .split('\n').map(line => line.trim()).filter(Boolean).join(' · ');
+  }
+
+  function itemRow(view, key, kind, name, room) {
+    const { shown, group, gun } = view[key] ?? { shown: true, group: null, gun: null };
+    const save = async change => {
+      await invoke('set_overlay_choice', { key, choice: { shown, group, gun, ...change } })
+        .catch(e => flash('Erreur : ' + e, 'err'));
+      await renderOverlay();
+    };
+
+    const row = document.createElement('div');
+    row.className = shown ? 'item' : 'item off';
+    const eye = document.createElement('button');
+    eye.className = 'eye';
+    eye.innerHTML = shown ? EYE : EYE_OFF;
+    eye.title = shown ? 'Masquer' : 'Afficher';
+    eye.setAttribute('aria-label', `${eye.title} : ${name}`);
+    eye.addEventListener('click', () => save({ shown: !shown }));
+    const kindLabel = document.createElement('span');
+    kindLabel.className = 'item-kind';
+    kindLabel.textContent = kind;
+    const label = document.createElement('span');
+    label.className = 'item-name';
+    label.textContent = label.title = name;
+    row.append(eye, kindLabel, label);
+
+    if (room && shown) {
+      const guns = room.groups.find(g => g.uuid === group)?.guns ?? [];
+      if (group) {
+        row.append(choiceSelect('Pièce', 'Toutes les pièces', guns.map((id, i) => [id, `Pièce #${i + 1}`]), gun, 'Pièce retirée',
+          value => save({ gun: value })));
+      }
+      const groups = choiceSelect('Groupe', 'Tous mes groupes', room.groups.map(g => [g.uuid, g.name]), group, 'Groupe indisponible',
+        value => save({ group: value, gun: null }));
+      label.after(groups);
+    }
+    return row;
+  }
+
+  function choiceSelect(name, all, entries, selected, missing, onChange) {
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', name);
+    select.append(new Option(all, ''), ...entries.map(([value, label]) => new Option(label, value)));
+    if (selected && !entries.some(([value]) => value === selected)) select.append(new Option(missing, selected));
+    select.value = selected ?? '';
+    select.addEventListener('change', () => onChange(select.value || null));
+    return select;
+  }
+
+  el('btnOverlayEdit').addEventListener('click', () => invoke('start_overlay_editing'));
+
+  /** Redemande le compte au site : au lancement, après une connexion, et au retour sur la fenêtre. */
+  async function loadOverlayAccount() {
+    try {
+      overlayAccount = await invoke('overlay_account');
+      overlayChoices = await invoke('overlay_choices');
+      overlayHint('');
+    } catch (e) {
+      overlayHint(String(e), true);
+    }
+    await renderOverlay();
+  }
+
+  el('btnOverlayLogin').addEventListener('click', async () => {
+    overlayHint('');
+    const login = invoke('overlay_login');
+    el('overlaySignedOut').hidden = true;
+    el('overlayPending').hidden = false;
+    try {
+      await login;
+      await loadOverlayAccount();
+    } catch (e) {
+      await renderOverlay();
+      overlayHint(String(e), true);
+    }
+  });
+
+  el('btnOverlayCancel').addEventListener('click', () => invoke('overlay_cancel_login'));
+
+  el('btnOverlayLogout').addEventListener('click', async () => {
+    await invoke('overlay_logout').catch(e => flash('Erreur : ' + e, 'err'));
+    overlayAccount = overlayChoices = null;
+    overlayHint('');
+    await renderOverlay();
+  });
+
+  el('btnOverlayEnabled').addEventListener('click', async () => {
+    await invoke('set_overlay_enabled', { enabled: !overlayEnabled }).catch(err => flash('Erreur : ' + err, 'err'));
+    await renderOverlay();
+  });
+
+  el('selOverlayRegiment').addEventListener('change', async e => {
+    if (!e.target.value) return;
+    await invoke('set_overlay_regiment', { regiment: e.target.value }).catch(err => flash('Erreur : ' + err, 'err'));
+    overlayChoices = null;
+    await renderOverlay();
+    await loadOverlayAccount();
+  });
+
+  window.__TAURI__.event.listen('overlay://changed', loadOverlayAccount);
+  window.addEventListener('focus', () => {
+    // Revenir au bridge pendant le placement y met fin.
+    invoke('stop_overlay_editing');
+    loadOverlayAccount();
+  });
+  renderOverlay().then(loadOverlayAccount);
 
   // ── Version (injectée au build) ───────────────────────────────────────────
   invoke('get_version')

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 fn default_port() -> u16 { 7842 }
+fn default_true() -> bool { true }
 fn default_origin() -> String { "*".to_string() }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +29,18 @@ pub struct Settings {
     /// de Windows. Sans effet sur un lancement manuel.
     #[serde(default)]
     pub silent_start: bool,
+
+    /// Affiche l'overlay en jeu (dès qu'un compte et un régiment sont choisis).
+    #[serde(default = "default_true")]
+    pub overlay_enabled: bool,
+
+    /// Régiment dont l'overlay montre les informations (identifiant public).
+    #[serde(default)]
+    pub overlay_regiment: Option<String>,
+
+    /// Où et comment l'overlay affiche ces informations.
+    #[serde(default)]
+    pub overlay_view: crate::overlay::OverlayView,
 }
 
 impl Default for Settings {
@@ -39,6 +52,9 @@ impl Default for Settings {
             port: default_port(),
             allowed_origin: default_origin(),
             silent_start: false,
+            overlay_enabled: true,
+            overlay_regiment: None,
+            overlay_view: Default::default(),
         }
     }
 }
