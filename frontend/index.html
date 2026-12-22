@@ -618,6 +618,7 @@
     else if (current && overlayChoices && !overlayChoices.rooms.length && !overlayChoices.texts.length) {
       overlayHint('Ce régiment ne partage rien avec vous pour l’instant.');
     } else if (st.enabled && !st.game_running) overlayHint("L'overlay s'affichera au lancement de Foxhole.");
+    else if (st.enabled && current) overlayHint("L'overlay s'affiche quand Foxhole est au premier plan.");
     else overlayHint('');
     renderItems(st.view);
   }

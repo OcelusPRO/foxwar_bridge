@@ -10,13 +10,14 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 use url::Url;
 
+use crate::game::{self, Area};
 use crate::{account, AppState};
 
 const WINDOW_LABEL: &str = "overlay";
@@ -32,6 +33,8 @@ const TITLE_DONE: &str = "foxwar-overlay:done";
 const CHANGED_EVENT: &str = "overlay://changed";
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// Suivi du focus et de la fenêtre du jeu : assez court pour que l'overlay semble en faire partie.
+const FOLLOW_INTERVAL: Duration = Duration::from_millis(150);
 /// Vérifications sans page affichable avant de la recharger (site injoignable au lancement…).
 const CHECKS_BEFORE_RELOAD: u32 = 4;
 
@@ -131,8 +134,8 @@ pub struct OverlayState {
     /// Annule la connexion en cours, s'il y en a une.
     login: Mutex<Option<oneshot::Sender<()>>>,
     ready: AtomicBool,
-    /// Foxhole est lancé.
-    game: AtomicBool,
+    /// Processus de Foxhole ; 0 s'il n'est pas lancé.
+    game: AtomicU32,
     /// Le joueur place ses blocs : la fenêtre reçoit la souris.
     editing: AtomicBool,
     failed_checks: AtomicU32,
@@ -143,11 +146,15 @@ pub struct OverlayState {
 impl OverlayState {
     /// Vrai si l'overlay a lieu d'être : pendant le jeu, ou le temps de placer ses blocs.
     fn wanted(&self) -> bool {
-        self.game.load(Ordering::Relaxed) || self.editing.load(Ordering::Relaxed)
+        self.game_running() || self.editing.load(Ordering::Relaxed)
     }
 
     pub fn game_running(&self) -> bool {
-        self.game.load(Ordering::Relaxed)
+        self.game().is_some()
+    }
+
+    fn game(&self) -> Option<u32> {
+        Some(self.game.load(Ordering::Relaxed)).filter(|&process| process != 0)
     }
 
     pub fn login_pending(&self) -> bool {
@@ -308,7 +315,7 @@ fn create_window(app: &AppHandle, url: Url) -> tauri::Result<()> {
         // Ne prend jamais le focus au jeu.
         .focused(false)
         .focusable(false)
-        // Montrée seulement quand la page est prête (cf. `on_title`).
+        // Montrée seulement quand la page est prête et le jeu au premier plan (cf. `follow_game`).
         .visible(false);
     // Profil à part : la fenêtre principale vide le sien à chaque lancement.
     if let Ok(dir) = app.path().app_local_data_dir() {
@@ -316,7 +323,6 @@ fn create_window(app: &AppHandle, url: Url) -> tauri::Result<()> {
     }
     let window = builder.build()?;
     window.set_ignore_cursor_events(true)?;
-    fit_to_monitor(app, &window);
     Ok(())
 }
 
@@ -337,9 +343,7 @@ fn on_title(app: &AppHandle, window: &WebviewWindow, title: &str) {
     let ready = title == TITLE_READY || (editing && title == TITLE_EDITING);
     state.overlay.ready.store(ready, Ordering::Relaxed);
     if ready {
-        fit_to_monitor(app, window);
-        let _ = window.show();
-        let _ = window.set_always_on_top(true);
+        follow_game(app, window);
         // La souris n'est prise au jeu qu'une fois la page prête à la rendre (bouton « Terminé »).
         set_interactive(window, title == TITLE_EDITING);
         if title == TITLE_EDITING {
@@ -362,49 +366,93 @@ fn on_title(app: &AppHandle, window: &WebviewWindow, title: &str) {
     }
 }
 
-/// Couvre l'écran principal ; sans effet s'il l'est déjà.
-fn fit_to_monitor(app: &AppHandle, window: &WebviewWindow) {
-    let Ok(Some(monitor)) = app.primary_monitor() else { return };
-    if window.outer_position().ok() != Some(*monitor.position()) {
-        let _ = window.set_position(*monitor.position());
+/// Montre l'overlay sur la fenêtre du jeu tant qu'elle a le focus, et le cache sinon. Pendant le
+/// placement, il reste affiché : sur le jeu s'il est visible, sur l'écran principal sinon.
+fn follow_game(app: &AppHandle, window: &WebviewWindow) {
+    let state = app.state::<AppState>();
+    let game = state.overlay.game();
+    let area = if !state.overlay.ready.load(Ordering::Relaxed) {
+        None
+    } else if state.overlay.editing.load(Ordering::Relaxed) {
+        game.and_then(game::window_area).or_else(|| primary_monitor(app))
+    } else {
+        game.and_then(game::focused_area)
+    };
+    let visible = window.is_visible().unwrap_or(false);
+    let Some(area) = area else {
+        if visible {
+            let _ = window.hide();
+        }
+        return;
+    };
+    let position = PhysicalPosition::new(area.x, area.y);
+    if window.outer_position().ok() != Some(position) {
+        let _ = window.set_position(position);
     }
-    if window.inner_size().ok() != Some(*monitor.size()) {
-        let _ = window.set_size(*monitor.size());
+    let size = PhysicalSize::new(area.width, area.height);
+    if window.inner_size().ok() != Some(size) {
+        let _ = window.set_size(size);
+    }
+    if !visible {
+        let _ = window.show();
+        let _ = window.set_always_on_top(true);
     }
 }
 
-/// Rattrape ce qui peut mal tourner sans prévenir : site injoignable au lancement, écran qui change de
-/// définition. Suit aussi le lancement et la fermeture du jeu. Ne parle jamais au serveur tant que la page est affichée.
+fn primary_monitor(app: &AppHandle) -> Option<Area> {
+    let monitor = app.primary_monitor().ok()??;
+    let (position, size) = (monitor.position(), monitor.size());
+    Some(Area { x: position.x, y: position.y, width: size.width, height: size.height })
+}
+
+/// Suit le lancement, la fermeture, le focus et la fenêtre du jeu, et rattrape ce qui peut mal tourner
+/// sans prévenir, comme un site injoignable au lancement. Ne parle jamais au serveur tant que la page
+/// est affichée.
 pub fn start_watch(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            let state = app.state::<AppState>();
-            let running = crate::game::is_running();
-            if state.overlay.game.swap(running, Ordering::Relaxed) != running {
-                if !state.overlay.editing.load(Ordering::Relaxed) {
-                    apply(&app);
-                }
-                let _ = app.emit_to("main", CHANGED_EVENT, ());
-            }
-            tokio::time::sleep(CHECK_INTERVAL).await;
-            let idle = {
-                let settings = state.settings.read().unwrap();
-                !settings.overlay_enabled || settings.overlay_regiment.is_none() || !state.overlay.wanted()
-            };
-            if idle {
-                continue;
-            }
-            if state.overlay.ready.load(Ordering::Relaxed) {
-                state.overlay.failed_checks.store(0, Ordering::Relaxed);
+            follow_process(&app);
+            let checked = Instant::now();
+            while checked.elapsed() < CHECK_INTERVAL {
+                tokio::time::sleep(FOLLOW_INTERVAL).await;
                 if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
-                    fit_to_monitor(&app, &window);
+                    follow_game(&app, &window);
                 }
-            } else if state.overlay.failed_checks.fetch_add(1, Ordering::Relaxed) + 1 >= CHECKS_BEFORE_RELOAD {
-                apply(&app);
             }
+            reload_if_stuck(&app);
         }
     });
+}
+
+/// Ouvre l'overlay au lancement du jeu, et le ferme avec lui.
+fn follow_process(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let process = game::process_id().unwrap_or(0);
+    if state.overlay.game.swap(process, Ordering::Relaxed) == process {
+        return;
+    }
+    if !state.overlay.editing.load(Ordering::Relaxed) {
+        apply(app);
+    }
+    let _ = app.emit_to("main", CHANGED_EVENT, ());
+}
+
+/// Recharge une page qui n'arrive pas à s'afficher.
+fn reload_if_stuck(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let idle = {
+        let settings = state.settings.read().unwrap();
+        !settings.overlay_enabled || settings.overlay_regiment.is_none() || !state.overlay.wanted()
+    };
+    if idle {
+        return;
+    }
+    if state.overlay.ready.load(Ordering::Relaxed) {
+        state.overlay.failed_checks.store(0, Ordering::Relaxed);
+    } else if state.overlay.failed_checks.fetch_add(1, Ordering::Relaxed) + 1 >= CHECKS_BEFORE_RELOAD {
+        apply(app);
+    }
 }
 
 #[cfg(test)]
